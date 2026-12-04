@@ -1,0 +1,27 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to the Barr Énergies portal",
+        "description": "Enter your **Mon agence en ligne** (ael.barr-energies.fr) credentials: email address and password.\n\nThe €/kWh (incl. tax) rate is used to estimate the cost of your gas consumption; enter your contract rate.\n\n*(Unofficial community module. Your credentials are stored exclusively locally on your Home Assistant instance).*",
+        "data": {
+          "email": "Email address",
+          "password": "Password",
+          "price_kwh": "Manual rate (€/kWh incl. tax)"
+        }
+      },
+      "account_info": {
+        "title": "Barr Énergies account connected",
+        "description": "Successfully authenticated! Summary:\n\n- **Account holder**: {customer_name}\n- **Email**: {email}\n- **Point of delivery (PDG)**: `{pdl}`\n- **PASC reference**: {site_id}\n- **Address**: {address}\n- **Meter**: gas communicating meter\n- **Offer**: {tariff}\n- **Rate used**: {price_kwh} €/kWh\n\nClick **Submit** to create the device and its sensors."
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid Barr Énergies credentials: check your email and password.",
+      "cannot_connect": "Failed to connect to the Barr Énergies portal."
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "not_gas_meter": "This delivery point is not a gas meter: this integration only handles Barr Énergies gas communicating meters (electricity is handled by another integration)."
+    }
+  }
+}

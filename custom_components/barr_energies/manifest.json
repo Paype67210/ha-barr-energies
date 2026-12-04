@@ -1,0 +1,12 @@
+{
+  "domain": "barr_energies",
+  "name": "Barr Énergies",
+  "codeowners": ["@msc"],
+  "config_flow": true,
+  "documentation": "https://github.com/msc/ha-barr-energies",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/msc/ha-barr-energies/issues",
+  "version": "1.0.0",
+  "requirements": []
+}

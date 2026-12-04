@@ -1,0 +1,27 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connexion au portail Barr Énergies",
+        "description": "Saisissez les identifiants de votre compte **Mon agence en ligne** (ael.barr-energies.fr) : adresse email et mot de passe.\n\nLe tarif en €/kWh (TTC) sert à estimer les coûts de votre consommation de gaz ; renseignez le tarif de votre contrat.\n\n*(Module communautaire non officiel. Vos identifiants sont stockés exclusivement en local sur votre serveur Home Assistant).*",
+        "data": {
+          "email": "Adresse email",
+          "password": "Mot de passe",
+          "price_kwh": "Tarif manuel (€/kWh TTC)"
+        }
+      },
+      "account_info": {
+        "title": "Compte Barr Énergies connecté",
+        "description": "Connexion réussie ! Récapitulatif :\n\n- **Titulaire** : {customer_name}\n- **Email** : {email}\n- **Point de livraison (PDG)** : `{pdl}`\n- **Référence PASC** : {site_id}\n- **Adresse** : {address}\n- **Compteur** : gaz communicant\n- **Offre** : {tariff}\n- **Tarif utilisé** : {price_kwh} €/kWh\n\nCliquez sur **Valider** pour créer l'appareil et ses capteurs."
+      }
+    },
+    "error": {
+      "invalid_auth": "Identifiants Barr Énergies invalides : vérifiez votre email et votre mot de passe.",
+      "cannot_connect": "Échec de connexion au portail Barr Énergies."
+    },
+    "abort": {
+      "already_configured": "Ce compte est déjà configuré.",
+      "not_gas_meter": "Ce point de livraison n'est pas un compteur gaz : cette intégration ne gère que les compteurs gaz communicants Barr Énergies (l'électricité est gérée par une autre intégration)."
+    }
+  }
+}

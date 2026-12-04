@@ -1,0 +1,6 @@
+{
+  "name": "Barr Énergies",
+  "render_readme": true,
+  "filename": "custom_components/barr_energies",
+  "homeassistant": "2024.1.0"
+}

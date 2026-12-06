@@ -68,6 +68,15 @@ ST_PCS = "41"               # PCS moyen (kWh/m³)
 RELEVE_INDEX = "0"          # releveOuCalcule = relevé (index)
 RELEVE_CALCULE = "1"        # releveOuCalcule = calculé (consommation de la période)
 
+# mnemos stables des modèles de grandeurs (les ids de modèles tournent à chaque
+# session ; seuls les mnemos sont fiables). Le filtrage par type/sousType/roc
+# seul est ambigu : les relevés mensuels remontent la conso de la période dans
+# un modèle pourtant étiqueté « relevé » (roc=0), ce qui produisait un index
+# oscillant (0 / 36 / 157...) et des statistiques aberrantes.
+MNEMO_INDEX = "INDEX_1"     # index vol gaz brut TH (m³, cumul compteur)
+MNEMO_VOL_TERIOD = "TH"     # vol gaz brut TH (m³, conso de la période)
+MNEMO_KWH = "CATHN"         # nrj active net TH (kWh, conso de la période)
+
 # fenêtre de relevés demandée au portail
 RELEVES_LIMIT = 200
 MONTHS_HISTORY = 24
@@ -110,6 +119,8 @@ class BarrEnergiesClient:
         person_id: str = None,
         customer_name: str = None,
         price_kwh: float = 0.12,
+        max_index_seen: float = None,
+        max_index_kwh_seen: float = None,
     ):
         self.session = session
         self.email = email
@@ -125,8 +136,20 @@ class BarrEnergiesClient:
         self.person_id = person_id
         self.customer_name = customer_name
         self.price_kwh = price_kwh
+        self.real_price_kwh = None   # tarif effectif remonté par le portail (facture)
+        self.last_invoice = None
+        # index max jamais vu (persisté) : le portail n'expanse pas toujours le
+        # modèle INDEX_1 des relevés récents, le max d'un fetch peut donc être
+        # inférieur au vrai index cumul -> le capteur total_increasing verrait une
+        # baisse (reset) et gonflerait les statistiques. On ne rapporte jamais
+        # une valeur inférieure au max persisté.
+        self.max_index_seen = max_index_seen
+        self.max_index_kwh_seen = max_index_kwh_seen
         # méta du compteur / contrat découverts à l'authentification
-        self.site_id = pasc_id
+        # site_id STABLE : le PDG (pdl), car les ids opaques e-fluid (pasc_id,
+        # pds_id, contrat_id) tournent à chaque session et créeraient un
+        # nouvel appareil/entités à chaque redémarrage.
+        self.site_id = (re.sub(r"[^0-9]", "", str(pdl)) if pdl else "") or pasc_id
         self.pds_reference = None
         self.pds_activite = None      # 'gaz' attendu (contrôlé dans le config flow)
         self.meter_type = None
@@ -275,7 +298,6 @@ class BarrEnergiesClient:
         self.contrat_id = contrat["id"]
         self._pasc_details = contrat.get("pointAccesServicesClient") or {}
         self.pasc_id = self._pasc_details.get("id")
-        self.site_id = self.pasc_id
         self.person_id = self._pasc_details.get("reference")
         offre = contrat.get("offreProduit") or {}
         self.offer_label = offre.get("libelle")
@@ -297,7 +319,6 @@ class BarrEnergiesClient:
         )
         pasc = detail.get("pointAccesServicesClient") or {}
         self.pasc_id = pasc.get("id", self.pasc_id)
-        self.site_id = self.pasc_id
         self.person_id = pasc.get("reference", self.person_id)
         pds = pasc.get("pointDeService") or {}
         if isinstance(pds, list):
@@ -306,6 +327,9 @@ class BarrEnergiesClient:
         self.pds_reference = pds.get("reference")
         # Le « point de livraison gaz » (PDG) est la référence du PDS
         self.pdl = self.pds_reference
+        # site_id stable = PDG (les ids opaques e-fluid tournent à chaque session)
+        pdl_digits = re.sub(r"[^0-9]", "", str(self.pdl)) if self.pdl else ""
+        self.site_id = pdl_digits or self.pasc_id
         self.pds_activite = (pds.get("activite") or {}).get("libelle")
         self.meter_type = "GAZ"
         edl = detail.get("espaceDeLivraison") or {}
@@ -403,10 +427,10 @@ class BarrEnergiesClient:
             {
                 "select": (
                     "id,dateReleve,natureReleve,statutReleve,"
-                    "grandeursPhysiques(valeur,modeleGrandeurPhysique(releveOuCalcule,"
+                    "grandeursPhysiques(valeur,modeleGrandeurPhysique(releveOuCalcule,mnemo,libelle,"
                     "type,sousType,posteHorosaisonnier(libelle)))"
                 ),
-                "expand": "grandeursPhysiques(modeleGrandeurPhysique(type,sousType,releveOuCalcule,posteHorosaisonnier))",
+                "expand": "grandeursPhysiques(modeleGrandeurPhysique(type,sousType,releveOuCalcule,mnemo,libelle,posteHorosaisonnier))",
                 "limit": RELEVES_LIMIT,
             },
             {
@@ -444,6 +468,8 @@ class BarrEnergiesClient:
                     continue
                 grandeurs.append({
                     "valeur": g.get("valeur"),
+                    "mnemo": m.get("mnemo"),
+                    "libelle": m.get("libelle"),
                     "type": (m.get("type") or {}).get("code"),
                     "sousType": (m.get("sousType") or {}).get("code"),
                     "releveOuCalcule": (m.get("releveOuCalcule") or {}).get("code"),
@@ -459,10 +485,22 @@ class BarrEnergiesClient:
         return rows
 
     @staticmethod
-    def _grandeur(row: dict, type_code: str, sous_type: str = None, releve_ou_calcule: str = None):
-        """Extrait la valeur d'une grandeur physique d'un relevé."""
-        for g in row.get("grandeurs", []):
-            if g["type"] != type_code:
+    def _grandeur(row: dict, type_code: str = None, sous_type: str = None,
+                  releve_ou_calcule: str = None, mnemo: str = None):
+        """Extrait la valeur d'une grandeur physique d'un relevé.
+
+        Le mnemo est prioritaire : les relevés gaz mélangent des grandeurs de
+        même type/sousType/roc dont seul le mnemo distingue l'index (INDEX_1)
+        de la consommation de période (TH / CATHN).
+        """
+        grandeurs = row.get("grandeurs", [])
+        if mnemo is not None:
+            for g in grandeurs:
+                if g.get("mnemo") == mnemo:
+                    return g["valeur"]
+            return None
+        for g in grandeurs:
+            if type_code is not None and g["type"] != type_code:
                 continue
             if sous_type is not None and g["sousType"] != sous_type:
                 continue
@@ -503,6 +541,51 @@ class BarrEnergiesClient:
         return out
 
     # ------------------------------------------------------------------
+    # Tarif effectif remonté par le portail (dernière facture : TTC / kWh)
+    # ------------------------------------------------------------------
+    async def _fetch_real_price_kwh(self) -> None:
+        """Calcule le prix effectif du kWh (€/kWh TTC) depuis la dernière facture.
+
+        Le portail n'expose pas de prix unitaire directement ; la facture fournit
+        `montantTTC` et `consommationTotale` (kWh) sur la période de facturation.
+        Best effort : en cas d'indisponibilité, on garde le tarif configuré.
+        """
+        self.real_price_kwh = None
+        self.last_invoice = None
+        if not self.contrat_id:
+            return
+        try:
+            factures = await self._get_json(
+                f"/rest/produits/contrats/{self.contrat_id}/factures",
+                params={
+                    "select": "id,reference,montantTTC,consommationTotale,dateEdition,dateDebutConso,dateFinConso,statutReglement",
+                    "limit": 10,
+                },
+            )
+        except Exception as err:
+            _LOGGER.debug("Factures Barr indisponibles: %s", err)
+            return
+        for f in factures or []:
+            ttc = (f.get("montantTTC") or {}).get("value")
+            conso = (f.get("consommationTotale") or {}).get("value")
+            if not ttc or not conso or float(conso) <= 0:
+                continue
+            self.real_price_kwh = round(float(ttc) / float(conso), 6)
+            self.last_invoice = {
+                "reference": f.get("reference"),
+                "montant_ttc": float(ttc),
+                "kwh": float(conso),
+                "date_edition": f.get("dateEdition"),
+                "periode_debut": f.get("dateDebutConso"),
+                "periode_fin": f.get("dateFinConso"),
+            }
+            _LOGGER.debug(
+                "Tarif gaz effectif Barr: %.5f €/kWh (facture %s, %.2f € / %.0f kWh)",
+                self.real_price_kwh, f.get("reference"), float(ttc), float(conso),
+            )
+            return
+
+    # ------------------------------------------------------------------
     # Données agrégées (mapping consommé par sensor.py)
     # ------------------------------------------------------------------
     async def async_get_data(self) -> dict:
@@ -513,33 +596,75 @@ class BarrEnergiesClient:
 
         releves = await self._fetch_releves()
         mensuelles = await self._fetch_consommations_mensuelles()
+        await self._fetch_real_price_kwh()
+        price_kwh = self.real_price_kwh or self.price_kwh
 
         # --- Index et consommations issues des relevés (compteur gaz) ---
+        # Index : mnemo INDEX_1 uniquement, en ne gardant que les valeurs
+        # strictement croissantes (les relevés mensuels remontent parfois la
+        # conso de période ou 0 dans le champ index -> valeurs aberrantes).
         index_rows = []       # index du compteur (m³)
         daily_rows = []       # consommation de la dernière période relevée
         latest_pcs = None
+        max_index = None
         for r in releves:
-            index_val = self._grandeur(r, TYPE_VOLUME_GAZ, ST_VOLUME_GAZ, RELEVE_INDEX)
-            conso_m3 = self._grandeur(r, TYPE_VOLUME_GAZ, ST_VOLUME_GAZ, RELEVE_CALCULE)
-            conso_kwh = self._grandeur(r, TYPE_ENERGIE_ACTIVE, ST_ACTIVE, RELEVE_CALCULE)
             pcs = self._grandeur(r, "5", ST_PCS)
             if pcs is not None:
                 latest_pcs = pcs
-            if index_val is not None:
+            index_val = self._grandeur(r, mnemo=MNEMO_INDEX)
+            if index_val is None:
+                index_val = self._grandeur(r, TYPE_VOLUME_GAZ, ST_VOLUME_GAZ, RELEVE_INDEX)
+            try:
+                index_f = float(index_val) if index_val is not None else None
+            except (TypeError, ValueError):
+                index_f = None
+            if index_f is not None and index_f > 0 and (max_index is None or index_f >= max_index):
+                max_index = index_f
                 index_rows.append({
                     "date": r["date"].isoformat(),
                     "type": r["nature"] or "REEL",
-                    "volumeIndex": index_val,
-                    "index": index_val,
+                    "volumeIndex": index_f,
+                    "index": index_f,
                     "conversionFactor": latest_pcs,
                 })
+        # Index jamais décroissant : on persiste le max vu et on ne rapporte que ça
+        if max_index is not None:
+            self.max_index_seen = max(self.max_index_seen or 0.0, max_index)
+        if self.max_index_seen:
+            if index_rows:
+                if index_rows[-1]["index"] < self.max_index_seen:
+                    index_rows[-1]["index"] = index_rows[-1]["volumeIndex"] = round(self.max_index_seen, 3)
+            elif releves:
+                index_rows.append({
+                    "date": releves[-1]["date"].isoformat(),
+                    "type": releves[-1]["nature"] or "REEL",
+                    "volumeIndex": round(self.max_index_seen, 3),
+                    "index": round(self.max_index_seen, 3),
+                    "conversionFactor": latest_pcs,
+                })
+            # Index kWh lui aussi plafonné (le PCS varie légèrement d'un relevé
+            # à l'autre ; sans ce clamp l'index kWh pourrait baisser même si le
+            # m³ est stable, et total_increasing verrait un reset).
+            if index_rows and latest_pcs:
+                kwh_val = index_rows[-1]["index"] * float(latest_pcs)
+                self.max_index_kwh_seen = max(self.max_index_kwh_seen or 0.0, kwh_val)
+                index_rows[-1]["indexKwh"] = round(self.max_index_kwh_seen, 3)
+            for row in index_rows:
+                if "indexKwh" not in row and row.get("conversionFactor"):
+                    row["indexKwh"] = round(row["index"] * float(row["conversionFactor"]), 3)
+            conso_m3 = self._grandeur(r, mnemo=MNEMO_VOL_TERIOD)
+            if conso_m3 is None:
+                conso_m3 = self._grandeur(r, TYPE_VOLUME_GAZ, ST_VOLUME_GAZ, RELEVE_CALCULE)
+            conso_kwh = self._grandeur(r, mnemo=MNEMO_KWH)
+            if conso_kwh is None:
+                conso_kwh = self._grandeur(r, TYPE_ENERGIE_ACTIVE, ST_ACTIVE, RELEVE_CALCULE)
             if conso_kwh is not None or conso_m3 is not None:
-                kwh = conso_kwh if conso_kwh is not None else None
+                kwh = float(conso_kwh) if conso_kwh is not None else None
                 daily_rows.append({
                     "period": {"startTime": r["date"].isoformat()},
                     "energyMeter": {"total": round(kwh, 3) if kwh is not None else None},
-                    "cost": {"total": round(kwh * self.price_kwh, 4) if kwh is not None else None},
-                    "volume": conso_m3,
+                    "cost": {"total": round(kwh * price_kwh, 4) if kwh is not None else None},
+                    "volume": float(conso_m3) if conso_m3 is not None else None,
                     "nature": r["nature"],
                     "status": r["statut"],
                 })
@@ -557,7 +682,7 @@ class BarrEnergiesClient:
             )
         monthly_item = {
             "energyMeter": {"total": round(month_kwh, 2)},
-            "cost": {"total": round(month_kwh * self.price_kwh, 2)},
+            "cost": {"total": round(month_kwh * price_kwh, 2)},
             "mois": now.month,
             "annee": now.year,
         }
@@ -574,7 +699,7 @@ class BarrEnergiesClient:
         forecast_kwh = month_kwh + avg_day * days_left
         forecast = {
             "energy": round(forecast_kwh, 1),
-            "cost": round(forecast_kwh * self.price_kwh, 2),
+            "cost": round(forecast_kwh * price_kwh, 2),
         }
 
         # --- Assemblage du mapping (gaz uniquement) ---
@@ -613,6 +738,9 @@ class BarrEnergiesClient:
             "contrat_id": self.contrat_id or "",
             "pds_id": self.pds_id or "",
             "activite": self.pds_activite or "",
+            "price_kwh": self.real_price_kwh or self.price_kwh,
+            "price_kwh_source": "portail" if self.real_price_kwh else "manuel",
+            "last_invoice": self.last_invoice,
         }
 
     def get_entry_title(self) -> str:

@@ -30,7 +30,7 @@ async def async_setup_entry(
     """Set up Barr Énergies sensors from a config entry."""
     coordinator: BarrEnergiesCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    site_id = coordinator.client.pasc_id or coordinator.client.pds_id or entry.entry_id
+    site_id = coordinator.client.site_id or coordinator.client.pasc_id or entry.entry_id
     summary = coordinator.data.get("account_summary") or coordinator.client.get_account_summary()
     pdl = summary.get("pdl", site_id)
 
@@ -56,6 +56,7 @@ async def async_setup_entry(
         BarrForecastSensor(coordinator, entry, device_info),
         BarrForecastCostSensor(coordinator, entry, device_info),
         BarrLastReleveSensor(coordinator, entry, device_info),
+        BarrPriceSensor(coordinator, entry, device_info, hass.config.currency),
     ]
 
     async_add_entities(entities)
@@ -69,7 +70,7 @@ class BarrBaseSensor(CoordinatorEntity, SensorEntity):
     def __init__(self, coordinator: BarrEnergiesCoordinator, entry: ConfigEntry, device_info: DeviceInfo):
         super().__init__(coordinator)
         self._entry = entry
-        self._site_id = coordinator.client.pasc_id or coordinator.client.pds_id or entry.entry_id
+        self._site_id = coordinator.client.site_id or coordinator.client.pasc_id or entry.entry_id
         self._attr_device_info = device_info
 
     def _summary(self) -> dict:
@@ -249,6 +250,9 @@ class BarrGasIndexKwhSensor(BarrBaseSensor):
         if not idx:
             return None
         latest = idx[-1]
+        # indexKwh pré-calculé et plafonné (monotone) par le client
+        if latest.get("indexKwh") is not None:
+            return round(float(latest["indexKwh"]), 3)
         val = latest.get("volumeIndex", latest.get("index"))
         pcs = latest.get("conversionFactor") or self.coordinator.data.get("gas_pcs")
         if val is None or not pcs:
@@ -397,4 +401,37 @@ class BarrForecastCostSensor(BarrBaseSensor):
     def native_value(self):
         fc = self.coordinator.data.get("forecast", {})
         return round(fc.get("cost", 0.0), 2)
+
+
+class BarrPriceSensor(BarrBaseSensor):
+    """Tarif effectif du gaz (€/kWh) remonté par le portail (dernière facture).
+
+    Utilisable comme « prix basé sur une entité » dans la source Gaz du
+    tableau de bord Énergie (entity_energy_price).
+    """
+
+    _attr_name = "Tarif du gaz"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_icon = "mdi:currency-eur"
+
+    def __init__(self, coordinator, entry, device_info, currency: str = "EUR"):
+        super().__init__(coordinator, entry, device_info)
+        self._attr_unique_id = f"{self._site_id}_tarif_kwh"
+        self._attr_native_unit_of_measurement = f"{currency}/{UnitOfEnergy.KILO_WATT_HOUR}"
+
+    @property
+    def native_value(self):
+        price = self._summary().get("price_kwh")
+        return round(float(price), 6) if price is not None else None
+
+    @property
+    def extra_state_attributes(self):
+        s = self._summary()
+        attrs = {"source": s.get("price_kwh_source")}
+        inv = s.get("last_invoice") or {}
+        if inv:
+            attrs["derniere_facture"] = inv.get("reference")
+            attrs["facture_ttc_eur"] = inv.get("montant_ttc")
+            attrs["facture_kwh"] = inv.get("kwh")
+        return attrs
 

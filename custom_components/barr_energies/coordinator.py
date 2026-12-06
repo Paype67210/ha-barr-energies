@@ -17,6 +17,8 @@ from .const import (
     CONF_CONTRAT_ID,
     CONF_PDS_ID,
     CONF_PRICE_KWH,
+    CONF_MAX_INDEX,
+    CONF_MAX_INDEX_KWH,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,6 +57,8 @@ class BarrEnergiesCoordinator(DataUpdateCoordinator):
                     "expires_at": self.client.expires_at.isoformat() if self.client.expires_at else None,
                     "customer_name": self.client.customer_name,
                     CONF_PRICE_KWH: self.client.price_kwh,
+                    CONF_MAX_INDEX: self.client.max_index_seen,
+                    CONF_MAX_INDEX_KWH: self.client.max_index_kwh_seen,
                 }
                 if new_data != self.entry.data:
                     self.hass.config_entries.async_update_entry(self.entry, data=new_data)

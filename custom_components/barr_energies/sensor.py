@@ -30,7 +30,7 @@ async def async_setup_entry(
     """Set up Barr Énergies sensors from a config entry."""
     coordinator: BarrEnergiesCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    site_id = coordinator.client.pasc_id or coordinator.client.pds_id or entry.entry_id
+    site_id = coordinator.client.site_id or coordinator.client.pasc_id or entry.entry_id
     summary = coordinator.data.get("account_summary") or coordinator.client.get_account_summary()
     pdl = summary.get("pdl", site_id)
 
@@ -70,7 +70,7 @@ class BarrBaseSensor(CoordinatorEntity, SensorEntity):
     def __init__(self, coordinator: BarrEnergiesCoordinator, entry: ConfigEntry, device_info: DeviceInfo):
         super().__init__(coordinator)
         self._entry = entry
-        self._site_id = coordinator.client.pasc_id or coordinator.client.pds_id or entry.entry_id
+        self._site_id = coordinator.client.site_id or coordinator.client.pasc_id or entry.entry_id
         self._attr_device_info = device_info
 
     def _summary(self) -> dict:

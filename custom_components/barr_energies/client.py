@@ -137,7 +137,10 @@ class BarrEnergiesClient:
         self.real_price_kwh = None   # tarif effectif remonté par le portail (facture)
         self.last_invoice = None
         # méta du compteur / contrat découverts à l'authentification
-        self.site_id = pasc_id
+        # site_id STABLE : le PDG (pdl), car les ids opaques e-fluid (pasc_id,
+        # pds_id, contrat_id) tournent à chaque session et créeraient un
+        # nouvel appareil/entités à chaque redémarrage.
+        self.site_id = (re.sub(r"[^0-9]", "", str(pdl)) if pdl else "") or pasc_id
         self.pds_reference = None
         self.pds_activite = None      # 'gaz' attendu (contrôlé dans le config flow)
         self.meter_type = None
@@ -286,7 +289,6 @@ class BarrEnergiesClient:
         self.contrat_id = contrat["id"]
         self._pasc_details = contrat.get("pointAccesServicesClient") or {}
         self.pasc_id = self._pasc_details.get("id")
-        self.site_id = self.pasc_id
         self.person_id = self._pasc_details.get("reference")
         offre = contrat.get("offreProduit") or {}
         self.offer_label = offre.get("libelle")
@@ -308,7 +310,6 @@ class BarrEnergiesClient:
         )
         pasc = detail.get("pointAccesServicesClient") or {}
         self.pasc_id = pasc.get("id", self.pasc_id)
-        self.site_id = self.pasc_id
         self.person_id = pasc.get("reference", self.person_id)
         pds = pasc.get("pointDeService") or {}
         if isinstance(pds, list):
@@ -317,6 +318,9 @@ class BarrEnergiesClient:
         self.pds_reference = pds.get("reference")
         # Le « point de livraison gaz » (PDG) est la référence du PDS
         self.pdl = self.pds_reference
+        # site_id stable = PDG (les ids opaques e-fluid tournent à chaque session)
+        pdl_digits = re.sub(r"[^0-9]", "", str(self.pdl)) if self.pdl else ""
+        self.site_id = pdl_digits or self.pasc_id
         self.pds_activite = (pds.get("activite") or {}).get("libelle")
         self.meter_type = "GAZ"
         edl = detail.get("espaceDeLivraison") or {}

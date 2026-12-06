@@ -120,6 +120,7 @@ class BarrEnergiesClient:
         customer_name: str = None,
         price_kwh: float = 0.12,
         max_index_seen: float = None,
+        max_index_kwh_seen: float = None,
     ):
         self.session = session
         self.email = email
@@ -143,6 +144,7 @@ class BarrEnergiesClient:
         # baisse (reset) et gonflerait les statistiques. On ne rapporte jamais
         # une valeur inférieure au max persisté.
         self.max_index_seen = max_index_seen
+        self.max_index_kwh_seen = max_index_kwh_seen
         # méta du compteur / contrat découverts à l'authentification
         # site_id STABLE : le PDG (pdl), car les ids opaques e-fluid (pasc_id,
         # pds_id, contrat_id) tournent à chaque session et créeraient un
@@ -640,6 +642,16 @@ class BarrEnergiesClient:
                     "index": round(self.max_index_seen, 3),
                     "conversionFactor": latest_pcs,
                 })
+            # Index kWh lui aussi plafonné (le PCS varie légèrement d'un relevé
+            # à l'autre ; sans ce clamp l'index kWh pourrait baisser même si le
+            # m³ est stable, et total_increasing verrait un reset).
+            if index_rows and latest_pcs:
+                kwh_val = index_rows[-1]["index"] * float(latest_pcs)
+                self.max_index_kwh_seen = max(self.max_index_kwh_seen or 0.0, kwh_val)
+                index_rows[-1]["indexKwh"] = round(self.max_index_kwh_seen, 3)
+            for row in index_rows:
+                if "indexKwh" not in row and row.get("conversionFactor"):
+                    row["indexKwh"] = round(row["index"] * float(row["conversionFactor"]), 3)
             conso_m3 = self._grandeur(r, mnemo=MNEMO_VOL_TERIOD)
             if conso_m3 is None:
                 conso_m3 = self._grandeur(r, TYPE_VOLUME_GAZ, ST_VOLUME_GAZ, RELEVE_CALCULE)

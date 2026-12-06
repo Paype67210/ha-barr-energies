@@ -250,6 +250,9 @@ class BarrGasIndexKwhSensor(BarrBaseSensor):
         if not idx:
             return None
         latest = idx[-1]
+        # indexKwh pré-calculé et plafonné (monotone) par le client
+        if latest.get("indexKwh") is not None:
+            return round(float(latest["indexKwh"]), 3)
         val = latest.get("volumeIndex", latest.get("index"))
         pcs = latest.get("conversionFactor") or self.coordinator.data.get("gas_pcs")
         if val is None or not pcs:

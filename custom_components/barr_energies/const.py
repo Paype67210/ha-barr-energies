@@ -12,6 +12,7 @@ CONF_PDL = "pdl"
 CONF_CONTRAT_ID = "contrat_id"
 CONF_PDS_ID = "pds_id"
 CONF_PRICE_KWH = "price_kwh"
+CONF_MAX_INDEX = "max_index_seen"   # index gaz (m³) max jamais vu, persisté entre les fetchs
 
 DEFAULT_NAME = "Barr Énergies"
 SCAN_INTERVAL_MINUTES = 60

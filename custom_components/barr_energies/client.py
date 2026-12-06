@@ -119,6 +119,7 @@ class BarrEnergiesClient:
         person_id: str = None,
         customer_name: str = None,
         price_kwh: float = 0.12,
+        max_index_seen: float = None,
     ):
         self.session = session
         self.email = email
@@ -136,6 +137,12 @@ class BarrEnergiesClient:
         self.price_kwh = price_kwh
         self.real_price_kwh = None   # tarif effectif remonté par le portail (facture)
         self.last_invoice = None
+        # index max jamais vu (persisté) : le portail n'expanse pas toujours le
+        # modèle INDEX_1 des relevés récents, le max d'un fetch peut donc être
+        # inférieur au vrai index cumul -> le capteur total_increasing verrait une
+        # baisse (reset) et gonflerait les statistiques. On ne rapporte jamais
+        # une valeur inférieure au max persisté.
+        self.max_index_seen = max_index_seen
         # méta du compteur / contrat découverts à l'authentification
         # site_id STABLE : le PDG (pdl), car les ids opaques e-fluid (pasc_id,
         # pds_id, contrat_id) tournent à chaque session et créeraient un
@@ -616,6 +623,21 @@ class BarrEnergiesClient:
                     "type": r["nature"] or "REEL",
                     "volumeIndex": index_f,
                     "index": index_f,
+                    "conversionFactor": latest_pcs,
+                })
+        # Index jamais décroissant : on persiste le max vu et on ne rapporte que ça
+        if max_index is not None:
+            self.max_index_seen = max(self.max_index_seen or 0.0, max_index)
+        if self.max_index_seen:
+            if index_rows:
+                if index_rows[-1]["index"] < self.max_index_seen:
+                    index_rows[-1]["index"] = index_rows[-1]["volumeIndex"] = round(self.max_index_seen, 3)
+            elif releves:
+                index_rows.append({
+                    "date": releves[-1]["date"].isoformat(),
+                    "type": releves[-1]["nature"] or "REEL",
+                    "volumeIndex": round(self.max_index_seen, 3),
+                    "index": round(self.max_index_seen, 3),
                     "conversionFactor": latest_pcs,
                 })
             conso_m3 = self._grandeur(r, mnemo=MNEMO_VOL_TERIOD)

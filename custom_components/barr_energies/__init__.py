@@ -20,6 +20,7 @@ from .const import (
     CONF_CONTRAT_ID,
     CONF_PDS_ID,
     CONF_PRICE_KWH,
+    CONF_MAX_INDEX,
     DEFAULT_PRICE_KWH,
 )
 
@@ -55,6 +56,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         person_id=entry.data.get(CONF_PERSON_ID),
         customer_name=entry.data.get("customer_name"),
         price_kwh=float(entry.data.get(CONF_PRICE_KWH, DEFAULT_PRICE_KWH)),
+        max_index_seen=entry.data.get(CONF_MAX_INDEX),
     )
 
     coordinator = BarrEnergiesCoordinator(hass, client, entry)
@@ -76,6 +78,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "customer_name": client.customer_name,
         "client_id": client.client_id,
         CONF_PRICE_KWH: client.price_kwh,
+        CONF_MAX_INDEX: client.max_index_seen,
     }
     if new_data != entry.data or entry.title != new_title:
         hass.config_entries.async_update_entry(entry, title=new_title, data=new_data)
